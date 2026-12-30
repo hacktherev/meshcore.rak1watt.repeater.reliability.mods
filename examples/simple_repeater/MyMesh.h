@@ -25,6 +25,7 @@
 #endif
 
 #include <helpers/AdvertDataHelpers.h>
+#include "VoiceRelay.h"
 #include <helpers/ArduinoHelpers.h>
 #include <helpers/ClientACL.h>
 #include <helpers/CommonCLI.h>
@@ -105,6 +106,15 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
 #endif
   CayenneLPP telemetry;
   unsigned long set_radio_at, revert_radio_at;
+  // voice repeater (T-Deck Connect Lite push-to-talk): 0 = normal mesh, 1 = Private, 2 = Long range
+  VoiceRelay voice;
+  uint8_t voice_mode = 0, voice_pending = 0;
+  uint16_t voice_idle_mins = 60;     // back to the mesh after this long with nothing heard (0 = never)
+  unsigned long voice_apply_at = 0, voice_last_heard = 0;
+  void voiceCommand(const char* args, char* reply);
+  void voiceLoop();
+  void voiceSave();
+  void voiceLoad();
   float pending_freq;
   float pending_bw;
   uint8_t pending_sf;
@@ -137,6 +147,7 @@ protected:
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
 
   void logRx(mesh::Packet* pkt, int len, float score) override;
+  void onRawDataRecv(mesh::Packet* packet) override;
   void logTx(mesh::Packet* pkt, int len) override;
   void logTxFail(mesh::Packet* pkt, int len) override;
   int calcRxDelay(float score, uint32_t air_time) const override;

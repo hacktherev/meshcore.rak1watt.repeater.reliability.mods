@@ -52,6 +52,36 @@ needed). On the bench that reading tracked the supply closely around
 3.4-3.8 V and read ~0.15 V low near 4.35 V, so the cutoff/resume points were
 picked in the range where the stock reading is accurate.
 
+## Mod 2: Voice repeater (T-Deck Connect Lite push-to-talk)
+
+**Problem:** T-Deck Connect Lite sends push-to-talk voice in its Private / Long range modes as raw
+zero-hop packets. Stock repeaters drop those, so only the handhelds could pass voice on.
+
+**Fix (examples/simple_repeater/VoiceRelay.*):**
+
+- Passes on voice notices (`0x50`) and wrapped voice packets / requests (`0x52`) once each, with the
+  hop count (ttl) lowered by one, after a short random wait (50-350 ms, a bit sooner than handhelds).
+  Nothing with ttl 0 is passed on. The audio stays sealed with the group key: no password needed.
+- Keeps the last 3 clips (up to 40 pieces each) and answers "missing pieces" requests from them.
+- Standard mode is a stock repeater: the official app, remote login, CLI and adverts work as before.
+
+**Voice mode (admin CLI, also from the T-Deck Connect Lite app's repeater menu):**
+
+| Command | What it does |
+|---|---|
+| `voice` | which mode it is in (and how long it has been quiet) |
+| `voice private` | 916.5 MHz / 62.5 kHz / SF7 / CR5, in 2 s (the answer goes out first) |
+| `voice lr` | Long range: 924.5 MHz / 125 kHz / SF11 / CR5 |
+| `voice off` | back to its saved radio settings (`set radio`), US/Canada on a new board |
+| `voice idle <min>` | back to the mesh after this long with nothing heard (default 60, 0 = never) |
+| `voice stats` | voice packets heard / passed on / answered from the clip cache |
+
+The saved radio settings are never changed by a voice mode. A voice mode survives a power cut
+(restored 5 s after boot) and always falls back to the mesh after the idle time.
+`ver` shows `v1.18.0-voice1`.
+
+Host test: `g++ -std=c++17 -I examples/simple_repeater test/voice/voice_relay_test.cpp examples/simple_repeater/VoiceRelay.cpp && ./a.out`
+
 ## Building
 
 ```bash

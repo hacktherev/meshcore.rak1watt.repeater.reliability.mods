@@ -476,7 +476,116 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 #endif
 }
 
+// ---- voice repeater ----------------------------------------------------------------------------
+struct VoiceModeInfo { const char* name; float freq, bw; uint8_t sf, cr; };
+static const VoiceModeInfo VOICE_MODES[3] = {
+  {"mesh", 0, 0, 0, 0},                  // the saved radio settings (set radio / prefs)
+  {"Private", 916.5f, 62.5f, 7, 5},
+  {"Long range", 924.5f, 125.0f, 11, 5},
+};
+#define VOICE_FILE "/voice_mode"
+
+void MyMesh::onRawDataRecv(mesh::Packet* packet) {
+  voice.onRaw(packet->payload, packet->payload_len, millis(), getRNG()->nextInt(0, 100000));
+}
+
+void MyMesh::voiceSave() {
+#if defined(NRF52_PLATFORM)
+  _fs->remove(VOICE_FILE);
+  File f = _fs->open(VOICE_FILE, FILE_O_WRITE);
+#elif defined(RP2040_PLATFORM)
+  File f = _fs->open(VOICE_FILE, "w");
+#else
+  File f = _fs->open(VOICE_FILE, "w", true);
+#endif
+  if (f) {
+    uint8_t b[3] = {voice_mode, (uint8_t)(voice_idle_mins & 255), (uint8_t)(voice_idle_mins >> 8)};
+    f.write(b, 3);
+    f.close();
+  }
+}
+
+void MyMesh::voiceLoad() {
+  if (!_fs->exists(VOICE_FILE)) return;
+#if defined(RP2040_PLATFORM)
+  File f = _fs->open(VOICE_FILE, "r");
+#else
+  File f = _fs->open(VOICE_FILE);
+#endif
+  if (!f) return;
+  uint8_t b[3] = {0, 60, 0};
+  f.read(b, 3);
+  f.close();
+  voice_idle_mins = b[1] | (b[2] << 8);
+  if (b[0] >= 1 && b[0] <= 2) {  // was in a voice mode when it lost power: go back to it
+    voice_pending = b[0];
+    voice_apply_at = futureMillis(5000);
+    voice_last_heard = millis();
+  }
+}
+
+void MyMesh::voiceCommand(const char* a, char* reply) {
+  while (*a == ' ') a++;
+  int want = -1;
+  if (*a == 0) {
+    if (voice_mode == 0) {
+      sprintf(reply, "Voice: mesh (%.3f MHz) - passing voice on, relayed %u", _prefs.freq, (unsigned)voice.relayed);
+    } else {
+      unsigned idle = (millis() - voice_last_heard) / 60000;
+      sprintf(reply, "Voice: %s (%.3f MHz), quiet %u min, back to mesh after %u min idle", VOICE_MODES[voice_mode].name,
+              VOICE_MODES[voice_mode].freq, idle, (unsigned)voice_idle_mins);
+    }
+    return;
+  }
+  if (strcmp(a, "private") == 0) want = 1;
+  else if (strcmp(a, "lr") == 0 || strcmp(a, "long range") == 0 || strcmp(a, "longrange") == 0) want = 2;
+  else if (strcmp(a, "off") == 0 || strcmp(a, "mesh") == 0) want = 0;
+  else if (memcmp(a, "idle ", 5) == 0) {
+    int m = atoi(a + 5);
+    if (m < 0 || m > 1440) { strcpy(reply, "Err - idle 0..1440 minutes (0 = never)"); return; }
+    voice_idle_mins = m;
+    voiceSave();
+    sprintf(reply, "OK - back to the mesh after %d min idle%s", m, m == 0 ? " (never)" : "");
+    return;
+  } else if (strcmp(a, "stats") == 0) {
+    sprintf(reply, "Voice: heard %u, relayed %u, answered %u from cache", (unsigned)voice.heard, (unsigned)voice.relayed, (unsigned)voice.answered);
+    return;
+  }
+  if (want < 0) { strcpy(reply, "Err - voice [private|lr|off|idle <min>|stats]"); return; }
+  set_radio_at = revert_radio_at = 0;  // a voice mode replaces any 'tempradio'
+  voice_pending = want;
+  voice_apply_at = futureMillis(2000);  // let this answer go out on the current settings first
+  voice_last_heard = millis();
+  if (want == 0) sprintf(reply, "OK - back on the mesh (%.3f MHz) in 2 s", _prefs.freq);
+  else sprintf(reply, "OK - voice %s (%.3f MHz) in 2 s, back to the mesh after %u min idle", VOICE_MODES[want].name,
+               VOICE_MODES[want].freq, (unsigned)voice_idle_mins);
+}
+
+void MyMesh::voiceLoop() {
+  if (voice_apply_at && millisHasNowPassed(voice_apply_at)) {
+    voice_apply_at = 0;
+    voice_mode = voice_pending;
+    if (voice_mode == 0) radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
+    else radio_driver.setParams(VOICE_MODES[voice_mode].freq, VOICE_MODES[voice_mode].bw, VOICE_MODES[voice_mode].sf, VOICE_MODES[voice_mode].cr);
+    voice.clear();
+    voiceSave();
+    voice_last_heard = millis();
+  }
+  // nobody heard for a while: everyone has gone home, back to the normal mesh
+  if (voice_mode && !voice_apply_at && voice_idle_mins && millis() - voice_last_heard > (unsigned long)voice_idle_mins * 60000UL) {
+    voice_pending = 0;
+    voice_apply_at = futureMillis(10);
+  }
+  uint8_t b[VoiceRelay::MAX_LEN];
+  size_t n;
+  if (voice.nextDue(millis(), b, n)) {
+    mesh::Packet* pkt = createRawData(b, n);
+    if (pkt) sendZeroHop(pkt);
+  }
+}
+
 void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+  voice_last_heard = millis();  // anything heard keeps a voice mode alive
 #ifdef WITH_BRIDGE
   if (_prefs.bridge_pkt_src == 1) {
     bridge.sendPacket(pkt);
@@ -994,6 +1103,7 @@ void MyMesh::begin(FILESYSTEM *fs) {
 #if ENV_INCLUDE_GPS == 1
   applyGpsPrefs();
 #endif
+  voiceLoad();
 }
 
 void MyMesh::sendFloodScoped(const TransportKey& scope, mesh::Packet* pkt, uint32_t delay_millis, uint8_t path_hash_size) {
@@ -1238,6 +1348,12 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
     command += 3;
   }
 
+  // voice repeater: voice [private|lr|off|idle <min>|stats]
+  if (memcmp(command, "voice", 5) == 0 && (command[5] == 0 || command[5] == ' ')) {
+    voiceCommand(command + 5, reply);
+    return;
+  }
+
   // handle ACL related commands
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
     char* hex = &command[8];
@@ -1292,6 +1408,7 @@ void MyMesh::loop() {
 #endif
 
   mesh::Mesh::loop();
+  voiceLoop();
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet *pkt = createSelfAdvert();
