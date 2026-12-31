@@ -54,7 +54,7 @@ picked in the range where the stock reading is accurate.
 
 ## Mod 2: Voice repeater (T-Deck Connect Lite push-to-talk)
 
-**Problem:** T-Deck Connect Lite sends push-to-talk voice in its Private / Long range modes as raw
+**Problem:** T-Deck Connect Lite sends push-to-talk voice in its Team mode as raw
 zero-hop packets. Stock repeaters drop those, so only the handhelds could pass voice on.
 
 **Fix (examples/simple_repeater/VoiceRelay.*):**
@@ -65,20 +65,21 @@ zero-hop packets. Stock repeaters drop those, so only the handhelds could pass v
 - Keeps the last 3 clips (up to 40 pieces each) and answers "missing pieces" requests from them.
 - Standard mode is a stock repeater: the official app, remote login, CLI and adverts work as before.
 
-**Voice mode (admin CLI, also from the T-Deck Connect Lite app's repeater menu):**
+**Team mode (admin CLI, also from the T-Deck Connect Lite app's repeater menu):**
 
 | Command | What it does |
 |---|---|
 | `voice` | which mode it is in (and how long it has been quiet) |
-| `voice private` | 916.5 MHz / 62.5 kHz / SF7 / CR5, in 2 s (the answer goes out first) |
-| `voice lr` | Long range: 924.5 MHz / 125 kHz / SF11 / CR5 |
+| `voice team` | Team mode: 916.5 MHz / 500 kHz / SF10 / CR5, in 2 s (the answer goes out first) |
+| `voice team 11` | Team mode with another SF (9, 10 or 11: must match the units' developer setting) |
+| `voice sf <9-11>` | change Team mode's SF (applied now if in Team mode) |
 | `voice off` | back to its saved radio settings (`set radio`), US/Canada on a new board |
 | `voice idle <min>` | back to the mesh after this long with nothing heard (default 60, 0 = never) |
 | `voice stats` | voice packets heard / passed on / answered from the clip cache |
 
 The saved radio settings are never changed by a voice mode. A voice mode survives a power cut
 (restored 5 s after boot) and always falls back to the mesh after the idle time.
-`ver` shows `v1.18.0-voice1`.
+`ver` shows `v1.18.0-voice2`.
 
 Host test: `g++ -std=c++17 -I examples/simple_repeater test/voice/voice_relay_test.cpp examples/simple_repeater/VoiceRelay.cpp && ./a.out`
 

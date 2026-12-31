@@ -478,10 +478,9 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 
 // ---- voice repeater ----------------------------------------------------------------------------
 struct VoiceModeInfo { const char* name; float freq, bw; uint8_t sf, cr; };
-static const VoiceModeInfo VOICE_MODES[3] = {
-  {"mesh", 0, 0, 0, 0},                  // the saved radio settings (set radio / prefs)
-  {"Private", 916.5f, 62.5f, 7, 5},
-  {"Long range", 924.5f, 125.0f, 11, 5},
+static const VoiceModeInfo VOICE_MODES[2] = {
+  {"mesh", 0, 0, 0, 0},           // the saved radio settings (set radio / prefs)
+  {"Team", 916.5f, 500.0f, 10, 5},  // T-Deck Connect Lite Team mode (SF set with 'voice sf', 9..11)
 };
 #define VOICE_FILE "/voice_mode"
 
@@ -499,8 +498,8 @@ void MyMesh::voiceSave() {
   File f = _fs->open(VOICE_FILE, "w", true);
 #endif
   if (f) {
-    uint8_t b[3] = {voice_mode, (uint8_t)(voice_idle_mins & 255), (uint8_t)(voice_idle_mins >> 8)};
-    f.write(b, 3);
+    uint8_t b[4] = {voice_mode, (uint8_t)(voice_idle_mins & 255), (uint8_t)(voice_idle_mins >> 8), voice_team_sf};
+    f.write(b, 4);
     f.close();
   }
 }
@@ -513,11 +512,12 @@ void MyMesh::voiceLoad() {
   File f = _fs->open(VOICE_FILE);
 #endif
   if (!f) return;
-  uint8_t b[3] = {0, 60, 0};
-  f.read(b, 3);
+  uint8_t b[4] = {0, 60, 0, 10};
+  f.read(b, 4);
   f.close();
   voice_idle_mins = b[1] | (b[2] << 8);
-  if (b[0] >= 1 && b[0] <= 2) {  // was in a voice mode when it lost power: go back to it
+  voice_team_sf = b[3] >= 9 && b[3] <= 11 ? b[3] : 10;
+  if (b[0] == 1) {  // was in a voice mode when it lost power: go back to it
     voice_pending = b[0];
     voice_apply_at = futureMillis(5000);
     voice_last_heard = millis();
@@ -532,14 +532,27 @@ void MyMesh::voiceCommand(const char* a, char* reply) {
       sprintf(reply, "Voice: mesh (%.3f MHz) - passing voice on, relayed %u", _prefs.freq, (unsigned)voice.relayed);
     } else {
       unsigned idle = (millis() - voice_last_heard) / 60000;
-      sprintf(reply, "Voice: %s (%.3f MHz), quiet %u min, back to mesh after %u min idle", VOICE_MODES[voice_mode].name,
-              VOICE_MODES[voice_mode].freq, idle, (unsigned)voice_idle_mins);
+      sprintf(reply, "Voice: Team (%.3f MHz SF%u), quiet %u min, back to mesh after %u min idle", VOICE_MODES[1].freq,
+              (unsigned)voice_team_sf, idle, (unsigned)voice_idle_mins);
     }
     return;
   }
-  if (strcmp(a, "private") == 0) want = 1;
-  else if (strcmp(a, "lr") == 0 || strcmp(a, "long range") == 0 || strcmp(a, "longrange") == 0) want = 2;
-  else if (strcmp(a, "off") == 0 || strcmp(a, "mesh") == 0) want = 0;
+  if (strcmp(a, "team") == 0 || memcmp(a, "team ", 5) == 0) {
+    want = 1;
+    if (a[4] == ' ') {
+      int sf = atoi(a + 5);
+      if (sf < 9 || sf > 11) { strcpy(reply, "Err - voice team [9|10|11]"); return; }
+      voice_team_sf = sf;
+    }
+  } else if (memcmp(a, "sf ", 3) == 0) {
+    int sf = atoi(a + 3);
+    if (sf < 9 || sf > 11) { strcpy(reply, "Err - voice sf 9..11 (must match the units)"); return; }
+    voice_team_sf = sf;
+    voiceSave();
+    if (voice_mode == 1) { voice_pending = 1; voice_apply_at = futureMillis(2000); }
+    sprintf(reply, "OK - Team SF%d%s", sf, voice_mode == 1 ? " in 2 s" : "");
+    return;
+  } else if (strcmp(a, "off") == 0 || strcmp(a, "mesh") == 0) want = 0;
   else if (memcmp(a, "idle ", 5) == 0) {
     int m = atoi(a + 5);
     if (m < 0 || m > 1440) { strcpy(reply, "Err - idle 0..1440 minutes (0 = never)"); return; }
@@ -551,14 +564,14 @@ void MyMesh::voiceCommand(const char* a, char* reply) {
     sprintf(reply, "Voice: heard %u, relayed %u, answered %u from cache", (unsigned)voice.heard, (unsigned)voice.relayed, (unsigned)voice.answered);
     return;
   }
-  if (want < 0) { strcpy(reply, "Err - voice [private|lr|off|idle <min>|stats]"); return; }
+  if (want < 0) { strcpy(reply, "Err - voice [team|off|sf <9-11>|idle <min>|stats]"); return; }
   set_radio_at = revert_radio_at = 0;  // a voice mode replaces any 'tempradio'
   voice_pending = want;
   voice_apply_at = futureMillis(2000);  // let this answer go out on the current settings first
   voice_last_heard = millis();
   if (want == 0) sprintf(reply, "OK - back on the mesh (%.3f MHz) in 2 s", _prefs.freq);
-  else sprintf(reply, "OK - voice %s (%.3f MHz) in 2 s, back to the mesh after %u min idle", VOICE_MODES[want].name,
-               VOICE_MODES[want].freq, (unsigned)voice_idle_mins);
+  else sprintf(reply, "OK - voice Team (%.3f MHz SF%u) in 2 s, back to the mesh after %u min idle", VOICE_MODES[1].freq,
+               (unsigned)voice_team_sf, (unsigned)voice_idle_mins);
 }
 
 void MyMesh::voiceLoop() {
@@ -566,7 +579,7 @@ void MyMesh::voiceLoop() {
     voice_apply_at = 0;
     voice_mode = voice_pending;
     if (voice_mode == 0) radio_driver.setParams(_prefs.freq, _prefs.bw, _prefs.sf, _prefs.cr);
-    else radio_driver.setParams(VOICE_MODES[voice_mode].freq, VOICE_MODES[voice_mode].bw, VOICE_MODES[voice_mode].sf, VOICE_MODES[voice_mode].cr);
+    else radio_driver.setParams(VOICE_MODES[1].freq, VOICE_MODES[1].bw, voice_team_sf, VOICE_MODES[1].cr);
     voice.clear();
     voiceSave();
     voice_last_heard = millis();
