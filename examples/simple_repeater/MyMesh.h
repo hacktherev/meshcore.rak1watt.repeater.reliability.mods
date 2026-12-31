@@ -108,7 +108,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
   unsigned long set_radio_at, revert_radio_at;
   // voice repeater (T-Deck Connect Lite push-to-talk): 0 = normal mesh, 1 = Team
   VoiceRelay voice;
-  uint8_t voice_mode = 0, voice_pending = 0, voice_team_sf = 10;
+  uint8_t voice_mode = 0, voice_pending = 0, voice_team_sf = 9;
   uint16_t voice_idle_mins = 60;     // back to the mesh after this long with nothing heard (0 = never)
   unsigned long voice_apply_at = 0, voice_last_heard = 0;
   void voiceCommand(const char* args, char* reply);

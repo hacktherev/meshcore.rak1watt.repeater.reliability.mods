@@ -480,7 +480,7 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
 struct VoiceModeInfo { const char* name; float freq, bw; uint8_t sf, cr; };
 static const VoiceModeInfo VOICE_MODES[2] = {
   {"mesh", 0, 0, 0, 0},           // the saved radio settings (set radio / prefs)
-  {"Team", 916.5f, 500.0f, 10, 5},  // T-Deck Connect Lite Team mode (SF set with 'voice sf', 9..11)
+  {"Team", 916.5f, 500.0f, 9, 5},  // T-Deck Connect Lite Team mode (SF set with 'voice sf', 8..10)
 };
 #define VOICE_FILE "/voice_mode"
 
@@ -516,7 +516,7 @@ void MyMesh::voiceLoad() {
   f.read(b, 4);
   f.close();
   voice_idle_mins = b[1] | (b[2] << 8);
-  voice_team_sf = b[3] >= 9 && b[3] <= 11 ? b[3] : 10;
+  voice_team_sf = b[3] >= 8 && b[3] <= 10 ? b[3] : 9;
   if (b[0] == 1) {  // was in a voice mode when it lost power: go back to it
     voice_pending = b[0];
     voice_apply_at = futureMillis(5000);
@@ -541,12 +541,12 @@ void MyMesh::voiceCommand(const char* a, char* reply) {
     want = 1;
     if (a[4] == ' ') {
       int sf = atoi(a + 5);
-      if (sf < 9 || sf > 11) { strcpy(reply, "Err - voice team [9|10|11]"); return; }
+      if (sf < 8 || sf > 10) { strcpy(reply, "Err - voice team [8|9|10]"); return; }
       voice_team_sf = sf;
     }
   } else if (memcmp(a, "sf ", 3) == 0) {
     int sf = atoi(a + 3);
-    if (sf < 9 || sf > 11) { strcpy(reply, "Err - voice sf 9..11 (must match the units)"); return; }
+    if (sf < 8 || sf > 10) { strcpy(reply, "Err - voice sf 8..10 (must match the units)"); return; }
     voice_team_sf = sf;
     voiceSave();
     if (voice_mode == 1) { voice_pending = 1; voice_apply_at = futureMillis(2000); }
@@ -564,7 +564,7 @@ void MyMesh::voiceCommand(const char* a, char* reply) {
     sprintf(reply, "Voice: heard %u, relayed %u, answered %u from cache", (unsigned)voice.heard, (unsigned)voice.relayed, (unsigned)voice.answered);
     return;
   }
-  if (want < 0) { strcpy(reply, "Err - voice [team|off|sf <9-11>|idle <min>|stats]"); return; }
+  if (want < 0) { strcpy(reply, "Err - voice [team|off|sf <8-10>|idle <min>|stats]"); return; }
   set_radio_at = revert_radio_at = 0;  // a voice mode replaces any 'tempradio'
   voice_pending = want;
   voice_apply_at = futureMillis(2000);  // let this answer go out on the current settings first

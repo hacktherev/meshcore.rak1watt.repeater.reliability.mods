@@ -70,9 +70,9 @@ zero-hop packets. Stock repeaters drop those, so only the handhelds could pass v
 | Command | What it does |
 |---|---|
 | `voice` | which mode it is in (and how long it has been quiet) |
-| `voice team` | Team mode: 916.5 MHz / 500 kHz / SF10 / CR5, in 2 s (the answer goes out first) |
-| `voice team 11` | Team mode with another SF (9, 10 or 11: must match the units' developer setting) |
-| `voice sf <9-11>` | change Team mode's SF (applied now if in Team mode) |
+| `voice team` | Team mode: 916.5 MHz / 500 kHz / SF9 / CR5, in 2 s (the answer goes out first) |
+| `voice team 10` | Team mode with another SF (8, 9 or 10: must match the units' developer setting) |
+| `voice sf <8-10>` | change Team mode's SF (applied now if in Team mode) |
 | `voice off` | back to its saved radio settings (`set radio`), US/Canada on a new board |
 | `voice idle <min>` | back to the mesh after this long with nothing heard (default 60, 0 = never) |
 | `voice stats` | voice packets heard / passed on / answered from the clip cache |
